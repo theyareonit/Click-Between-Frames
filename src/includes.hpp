@@ -11,11 +11,11 @@ using namespace geode::prelude;
 
 enum GameAction : int {
 	p1Jump = 0,
-	p1Left = 1,
-	p1Right = 2,
-	p2Jump = 3,
+	p2Jump = 1, // are we serious rob
+	p1Left = 2,
+	p1Right = 3, 
 	p2Left = 4,
-	p2Right = 5
+	p2Right = 5,
 };
 
 enum State : bool {

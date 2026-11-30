@@ -19,13 +19,13 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install -y g++ libevdev-dev
+          apt-get install -y g++
 
       - name: Build
         working-directory: src/linux
         run: |
           mkdir -p ../../resources
-          g++ -O2 -o ../../resources/linux-input.so linux-input.cpp -levdev
+          g++ -O2 -o ../../resources/linux-input.so linux-input.cpp
 
       - uses: actions/upload-artifact@v4
         with:
