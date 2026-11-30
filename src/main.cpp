@@ -643,7 +643,7 @@ void togglePhysicsBypass(bool enable) {
 		// mov rcx, &stepCount
 		// nop
 		// mov edi, dword ptr [rcx]
-		geode::ByteVector bytes = { 0x48, 0xb9, 0, 0, 0, 0, 0, 0, 0, 0, 0x90, 0x8b, 0x39 };
+		geode::ByteVector bytes = { 0x48, 0xb9, 0, 0, 0, 0, 0, 0, 0, 0, 0x8b, 0x39 };
 		writeAddr(bytes, 2, &stepCount);
 		log::info("Physics bypass patch: {} at {}", bytes, addr);
 		pbPatch = Mod::get()->patch(addr, bytes).unwrap();
