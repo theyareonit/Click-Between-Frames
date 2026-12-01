@@ -1,3 +1,11 @@
+# v1.5.1
+* Port to GD 2.2094
+* Fix the mod not working when releasing in robot
+* Fix the mod not working with ball copter/cube copter
+* Fix restart keybinds changing alignment
+* Remove libevdev dependency on Linux
+* Fix an issue that could cause double inputs on Linux (I think)
+
 # v1.5.0
 
 * Port to GD 2.2081
