@@ -403,21 +403,33 @@ class $modify(PlayerObject) {
 			return;
 		}
 
+		bool clickThisStep = false;
+		bool releaseThisStep = false;
+		for (Step step : stepQueue) {
+			if (step.endStep) break;
+			step.input.m_isPush ? clickThisStep = true : releaseThisStep = true;
+		}
+
 		PlayerObject* p2 = pl->m_player2;
 		bool isDual = pl->m_gameState.m_isDualMode;
 		bool p1StartedOnGround = this->m_isOnGround;
 		bool p2StartedOnGround = p2->m_isOnGround;
+		p1Pos = PlayerObject::getPosition(); // save for later to prevent desync with move triggers & some other issues
+		p2Pos = p2->getPosition();
 
 		bool p1NotBuffering = p1StartedOnGround
 			|| this->m_isDashing
-			|| (this->m_isDart || this->m_isBird || this->m_isShip || this->m_isSwing);
+			|| (this->m_isDart || this->m_isBird || this->m_isShip || this->m_isSwing)
+			|| (this->m_isRobot && releaseThisStep)
+			|| (this->m_touchingRings->count() && clickThisStep)
+			|| (isDual && p2->m_touchingRings->count() && clickThisStep);
 
 		bool p2NotBuffering = p2StartedOnGround
 			|| p2->m_isDashing
-			|| (p2->m_isDart || p2->m_isBird || p2->m_isShip || p2->m_isSwing);
-
-		p1Pos = PlayerObject::getPosition(); // save for later to prevent desync with move triggers & some other issues
-		p2Pos = p2->getPosition();
+			|| (p2->m_isDart || p2->m_isBird || p2->m_isShip || p2->m_isSwing)
+			|| (p2->m_isRobot && releaseThisStep)
+			|| (p2->m_touchingRings->count() && clickThisStep)
+			|| (isDual && this->m_touchingRings->count() && clickThisStep);
 
 		p1Split = p1NotBuffering;
 		p2Split = p2NotBuffering && isDual;
@@ -430,14 +442,6 @@ class $modify(PlayerObject) {
 			step = popStepQueue();
 			const float substepDelta = stepDelta * step.deltaFactor;
 			rotationDelta = substepDelta;
-
-			p1Split |= this->m_isRobot && !step.input.m_isPush;
-			p1Split |= this->m_touchingRings->count() && step.input.m_isPush;
-			p1Split |= isDual && p2->m_touchingRings->count() && step.input.m_isPush;
-
-			p2Split |= isDual && p2->m_isRobot && !step.input.m_isPush;
-			p2Split |= isDual && p2->m_touchingRings->count() && step.input.m_isPush;
-			p2Split |= isDual && this->m_touchingRings->count() && step.input.m_isPush;
 			
 			if (p1Split) {
 				PlayerObject::update(substepDelta);
