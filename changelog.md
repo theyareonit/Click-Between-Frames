@@ -5,7 +5,11 @@
 * Fix restart keybinds changing alignment
 * Remove libevdev dependency on Linux
 * Remove Custom Keybinds dependency on Linux
-* Fix an issue that could cause double inputs on Linux (I think)
+* Fix an issue that could cause double inputs on Linux (maybe)
+
+RobTop if you're reading this I feel like you should maybe consider paying the modders who inspired some of the game's recent updates... because like... you have probably made over 500x as much money from this mod's existence as I have (I have received ~$450 in donations since the mod's release).
+
+Also the only vibecoded part of this mod is the Linux input stuff, the rest was done by hand.
 
 # v1.5.0
 
