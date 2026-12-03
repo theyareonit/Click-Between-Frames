@@ -228,7 +228,7 @@ void windowsSetup() {
 			linuxNative = true;
 			log::info("Linux native");
 
-			std::string shmName = "cbf-" + std::to_string(GetCurrentProcessId());
+			std::string shmName = "cbf-input";
 			std::string winShmPath = std::string("Z:\\dev\\shm\\") + shmName;
 			std::string unixShmPath = std::string("/dev/shm/") + shmName;
 

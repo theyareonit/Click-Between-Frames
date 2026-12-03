@@ -1,6 +1,3 @@
-#include <libevdev-1.0/libevdev/libevdev.h>
-#include <linux/input-event-codes.h>
-
 #include <fcntl.h>
 #include <unistd.h>
 #include <signal.h>
@@ -10,14 +7,18 @@
 #include <sys/epoll.h>
 #include <sys/inotify.h>
 
+#include <cerrno>
 #include <iostream>
 #include <cstring>
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <memory>
 #include <atomic>
 #include <array>
 #include <algorithm>
+
+#include <linux/input.h>
 
 enum DeviceType : int8_t {
     MOUSE,
@@ -58,8 +59,8 @@ void stop(int) {
     should_quit.store(true);
 }
 
-int64_t convert_time(timeval t) {
-    return ((static_cast<int64_t>(t.tv_sec) + 11644473600LL) * 10000000LL) + (t.tv_usec * 10);
+int64_t convert_time(const struct input_event& ev) {
+    return ((static_cast<int64_t>(ev.input_event_sec) + 11644473600LL) * 10000000LL) + (static_cast<int64_t>(ev.input_event_usec) * 10);
 }
 
 uint16_t convert_scan_code(uint16_t code) {
@@ -88,65 +89,126 @@ uint16_t convert_scan_code(uint16_t code) {
     return (code > 96) && (code < 116) ? special_codes[code - 96] : code;
 }
 
-void add_input_device(std::string path, int epoll_fd, std::vector<struct libevdev*> &devices, std::vector<std::string> &devices_paths){
-    int fd = open(path.c_str(), O_RDONLY);
+template <size_t NBits>
+using BitArray = std::array<unsigned long, (NBits + (sizeof(unsigned long) * 8) - 1) / (sizeof(unsigned long) * 8)>;
+
+template <size_t NLongs>
+bool has_bit(const std::array<unsigned long, NLongs>& bits, size_t bit) {
+    constexpr size_t bits_per_long = sizeof(unsigned long) * 8;
+    if (bit >= NLongs * bits_per_long) return false;
+    return (bits[bit / bits_per_long] & (1UL << (bit % bits_per_long))) != 0;
+}
+
+struct InputDevice {
+    int fd = -1;
+    std::string path;
+    bool has_key_1 = false;
+    bool has_btn_gamepad = false;
+    bool has_prop_direct = false;
+    bool has_prop_buttonpad = false;
+    std::array<struct input_absinfo, ABS_CNT> abs_info{};
+};
+
+void add_input_device(const std::string& path, int epoll_fd, std::vector<std::unique_ptr<InputDevice>>& devices) {
+    for (const auto& existing : devices) {
+        if (existing->path == path) return;
+    }
+
+    int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK);
     if (fd == -1) {
         // We ignore errno if its 2 because when a device is disconnected, an IN_ATTRIB signal will still be sent,
         // causing it to try to add the now deleted device. And we ignore errno 13 because it means that the IN_ATTRIB
         // signal that we catched is not the right one and we can't access the device yet. More information below.
-        if(errno == 2 || errno == 13) return;
+        if (errno == ENOENT || errno == EACCES) return;
         std::cerr << "[CBF] Failed to open " << path << ": " << strerror(errno) << std::endl;
         return;
     }
 
-    libevdev* dev = nullptr;
-    int rc = libevdev_new_from_fd(fd, &dev);
-    if (rc < 0) {
-        std::cerr << "[CBF] Failed to create evdev device for " << path << ": " << strerror(-rc) << std::endl;
+    struct input_id id{};
+    if (ioctl(fd, EVIOCGID, &id) == -1) {
+        std::cerr << "[CBF] Failed to get device id for " << path << ": " << strerror(errno) << std::endl;
         close(fd);
         return;
     }
 
-    int bus = libevdev_get_id_bustype(dev);
-    if (bus == BUS_USB || bus == BUS_BLUETOOTH || bus == BUS_I8042 || bus == BUS_VIRTUAL) {
-        epoll_event ev;
-        ev.events = EPOLLIN;
-        ev.data.ptr = dev;
-        if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, fd, &ev) == -1) {
-            std::cerr << "[CBF] Failed to add fd to epoll for " << path << ": " << strerror(errno) << std::endl;
-            libevdev_free(dev);
+    if (id.bustype != BUS_USB && id.bustype != BUS_BLUETOOTH && id.bustype != BUS_I8042 && id.bustype != BUS_VIRTUAL) {
+        close(fd);
+        return;
+    }
+
+    BitArray<EV_CNT> ev_bits{};
+    if (ioctl(fd, EVIOCGBIT(0, sizeof(ev_bits)), ev_bits.data()) == -1) {
+        std::cerr << "[CBF] Failed to get event bits for " << path << ": " << strerror(errno) << std::endl;
+        close(fd);
+        return;
+    }
+
+    auto dev = std::make_unique<InputDevice>();
+    dev->fd = fd;
+    dev->path = path;
+
+    if (has_bit(ev_bits, EV_KEY)) {
+        BitArray<KEY_CNT> key_bits{};
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key_bits)), key_bits.data()) == -1) {
+            std::cerr << "[CBF] Failed to get key bits for " << path << ": " << strerror(errno) << std::endl;
             close(fd);
             return;
         }
-
-        devices.push_back(dev);
-        devices_paths.push_back(path);
-        std::cerr << "[CBF] Added device: " << path << std::endl;
-    } else {
-        libevdev_free(dev);
-        close(fd);
+        dev->has_key_1 = has_bit(key_bits, KEY_1);
+        dev->has_btn_gamepad = has_bit(key_bits, BTN_GAMEPAD);
     }
+
+    BitArray<INPUT_PROP_CNT> prop_bits{};
+    if (ioctl(fd, EVIOCGPROP(sizeof(prop_bits)), prop_bits.data()) != -1) {
+        dev->has_prop_direct = has_bit(prop_bits, INPUT_PROP_DIRECT);
+        dev->has_prop_buttonpad = has_bit(prop_bits, INPUT_PROP_BUTTONPAD);
+    }
+
+    if (dev->has_btn_gamepad && has_bit(ev_bits, EV_ABS)) {
+        BitArray<ABS_CNT> abs_bits{};
+        if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits.data()) != -1) {
+            for (size_t code = 0; code < ABS_CNT; ++code) {
+                if (has_bit(abs_bits, code)) {
+                    ioctl(fd, EVIOCGABS(code), &dev->abs_info[code]);
+                }
+            }
+        }
+    }
+
+    epoll_event ev{};
+    ev.events = EPOLLIN;
+    ev.data.ptr = dev.get();
+    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, fd, &ev) == -1) {
+        std::cerr << "[CBF] Failed to add fd to epoll for " << path << ": " << strerror(errno) << std::endl;
+        close(fd);
+        return;
+    }
+
+    devices.push_back(std::move(dev));
+    std::cerr << "[CBF] Added device: " << path << std::endl;
 }
 
-void remove_input_device(std::string path, std::vector<struct libevdev*> &devices, std::vector<std::string> &devices_paths){
-    auto finder = std::find(devices_paths.begin(), devices_paths.end(), path);
-    int index = std::distance(devices_paths.begin(), finder);
-    if(finder == devices_paths.end()){
+void remove_input_device(const std::string& path, int epoll_fd, std::vector<std::unique_ptr<InputDevice>>& devices) {
+    auto it = std::find_if(devices.begin(), devices.end(), [&](const std::unique_ptr<InputDevice>& dev) {
+        return dev->path == path;
+    });
+    if (it == devices.end()) {
         std::cerr << "[CBF] Input device scheduled to be removed was not found." << std::endl;
         return;
     }
 
-    close(libevdev_get_fd(devices[index]));
-    libevdev_free(devices[index]);
-    devices.erase(devices.begin() + index);
-    devices_paths.erase(devices_paths.begin() + index);
+    epoll_ctl(epoll_fd, EPOLL_CTL_DEL, (*it)->fd, nullptr);
+    close((*it)->fd);
+    devices.erase(it);
 
     std::cerr << "[CBF] Removed device: " << path << std::endl;
 }
 
-int32_t normalize_axis(struct libevdev* dev, int code, int val, int min, int max) {
-    int abs_min = libevdev_get_abs_minimum(dev, code);
-    int abs_max = libevdev_get_abs_maximum(dev, code);
+int32_t normalize_axis(const InputDevice& dev, uint16_t code, int32_t val, int32_t min, int32_t max) {
+    if (code >= ABS_CNT) return min;
+    int32_t abs_min = dev.abs_info[code].minimum;
+    int32_t abs_max = dev.abs_info[code].maximum;
+    if (abs_max == abs_min) return min;
     float normalized = static_cast<float>(val - abs_min) / static_cast<float>(abs_max - abs_min);
     int32_t scaled = static_cast<int32_t>(normalized * (max - min)) + min;
     return scaled;
@@ -176,10 +238,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    std::vector<struct libevdev*> devices;
-    // To my knowledge, there is not a proper way to access a device's path using libevdev, so we need to store
-    // their paths in a separate vector.
-    std::vector<std::string> devices_paths;
+    std::vector<std::unique_ptr<InputDevice>> devices;
 
     const char* input_dir = "/dev/input/";
 
@@ -206,15 +265,17 @@ int main(int argc, char* argv[]) {
     char inotify_buffer[INOTIFY_BUF_LEN];
 
     DIR* dir = opendir(input_dir);
-    struct dirent* entry;
-    while ((entry = readdir(dir)) != nullptr) {
-        std::string filename(entry->d_name);
-        if (filename.find("event") == 0) {
-            std::string path = std::string(input_dir) + filename;
-            add_input_device(path, epoll_fd, devices, devices_paths);
+    if (dir != nullptr) {
+        struct dirent* entry;
+        while ((entry = readdir(dir)) != nullptr) {
+            std::string filename(entry->d_name);
+            if (filename.find("event") == 0) {
+                std::string path = std::string(input_dir) + filename;
+                add_input_device(path, epoll_fd, devices);
+            }
         }
+        closedir(dir);
     }
-    closedir(dir);
 
     signal(SIGINT, stop);
     signal(SIGTERM, stop);
@@ -277,12 +338,12 @@ int main(int argc, char* argv[]) {
                     // cannot access the device inmediatly after creation, and we have to wait for the proper
                     // IN_ATTRIB signal (it doesn't neccesarily have to be the first one).
                     if(event->mask & IN_ATTRIB) {
-                        add_input_device(path, epoll_fd, devices, devices_paths);
+                        add_input_device(path, epoll_fd, devices);
                     }
                     // This is called when a device is disconnected. Before IN_DELETE is called, IN_ATTRIB is also
                     // called, but we ignore that signal with the conditional found in add_input_device.
                     else if(event->mask & IN_DELETE){
-                        remove_input_device(path, devices, devices_paths);
+                        remove_input_device(path, epoll_fd, devices);
                     }
                 }
             }
@@ -296,73 +357,80 @@ int main(int argc, char* argv[]) {
         }
 
         for (int n = 0; n < nfds; ++n) {
-            struct libevdev* dev = static_cast<struct libevdev*>(events[n].data.ptr);
-            struct input_event ev;
+            InputDevice* dev = static_cast<InputDevice*>(events[n].data.ptr);
+            struct input_event ev_buf[64];
 
-            while (libevdev_has_event_pending(dev)) {
-                int rc = libevdev_next_event(dev, LIBEVDEV_READ_FLAG_NORMAL, &ev);
-                if (rc != -EAGAIN && rc != 0) {
-                    if (rc == -ENODEV) break;
+            while (true) {
+                ssize_t bytes = read(dev->fd, ev_buf, sizeof(ev_buf));
+                if (bytes < 0) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+                    if (errno == EINTR) continue;
+                    if (errno == ENODEV) break;
 
-                    std::cerr << "[CBF] Error reading event: " << strerror(-rc) << std::endl;
+                    std::cerr << "[CBF] Error reading event: " << strerror(errno) << std::endl;
                     break;
                 }
+                if (static_cast<size_t>(bytes) < sizeof(struct input_event)) break;
 
-                int64_t time = convert_time(ev.time);
-                uint16_t code = ev.code;
-                int32_t value = ev.value;
-                DeviceType device_type;
+                size_t count = static_cast<size_t>(bytes) / sizeof(struct input_event);
+                for (size_t i = 0; i < count; ++i) {
+                    const struct input_event& ev = ev_buf[i];
 
-                if (ev.type != EV_ABS && (ev.type != EV_KEY || ev.value == 2)) {
-                    continue;
-                }
-
-                if (ev.code == BTN_LEFT || ev.code == BTN_RIGHT) {
-                    device_type = MOUSE;
-                }
-                else if (libevdev_has_event_code(dev, EV_KEY, KEY_1)) {
-                    device_type = KEYBOARD;
-                    code = convert_scan_code(ev.code);
-                }
-                else if (libevdev_has_property(dev, INPUT_PROP_DIRECT)) {
-                    device_type = TOUCHSCREEN;
-                }
-                else if (libevdev_has_property(dev, INPUT_PROP_BUTTONPAD)) {
-                    device_type = TOUCHPAD;
-                }
-                else if (libevdev_has_event_code(dev, EV_KEY, BTN_GAMEPAD)) {
-                    device_type = CONTROLLER;
-                    if (ev.type == EV_ABS) {
-                        if (ev.code == ABS_Z || ev.code == ABS_RZ) value = normalize_axis(dev, code, value, 0, 255);
-                        else value = normalize_axis(dev, code, value, -32768, 32767);
+                    if (ev.type != EV_ABS && (ev.type != EV_KEY || ev.value == 2)) {
+                        continue;
                     }
-                }
-                else {
-                    device_type = UNKNOWN;
-                }
 
-                uint32_t h = shm->head;
-                uint32_t t = shm->tail;
-                if (h - t >= RING_BUFFER_SIZE) continue; // buffer full, drop event
+                    int64_t time = convert_time(ev);
+                    uint16_t code = ev.code;
+                    int32_t value = ev.value;
+                    DeviceType device_type;
 
-                LinuxInputEvent& slot = shm->events[h & (RING_BUFFER_SIZE - 1)];
-                slot.time = time;
-                slot.type = ev.type;
-                slot.code = code;
-                slot.value = value;
-                slot.deviceType = device_type;
-                std::atomic_thread_fence(std::memory_order_release);
-                shm->head = h + 1;
+                    if (ev.code == BTN_LEFT || ev.code == BTN_RIGHT) {
+                        device_type = MOUSE;
+                    }
+                    else if (dev->has_key_1) {
+                        device_type = KEYBOARD;
+                        code = convert_scan_code(ev.code);
+                    }
+                    else if (dev->has_prop_direct) {
+                        device_type = TOUCHSCREEN;
+                    }
+                    else if (dev->has_prop_buttonpad) {
+                        device_type = TOUCHPAD;
+                    }
+                    else if (dev->has_btn_gamepad) {
+                        device_type = CONTROLLER;
+                        if (ev.type == EV_ABS) {
+                            if (ev.code == ABS_Z || ev.code == ABS_RZ) value = normalize_axis(*dev, code, value, 0, 255);
+                            else value = normalize_axis(*dev, code, value, -32768, 32767);
+                        }
+                    }
+                    else {
+                        device_type = UNKNOWN;
+                    }
+
+                    uint32_t h = shm->head;
+                    uint32_t t = shm->tail;
+                    if (h - t >= RING_BUFFER_SIZE) continue; // buffer full, drop event
+
+                    LinuxInputEvent& slot = shm->events[h & (RING_BUFFER_SIZE - 1)];
+                    slot.time = time;
+                    slot.type = ev.type;
+                    slot.code = code;
+                    slot.value = value;
+                    slot.deviceType = device_type;
+                    std::atomic_thread_fence(std::memory_order_release);
+                    shm->head = h + 1;
+                }
             }
         }
     }
 
-    for (auto dev : devices) {
-        int fd = libevdev_get_fd(dev);
-        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, fd, nullptr);
-        libevdev_free(dev);
-        close(fd);
+    for (const auto& dev : devices) {
+        epoll_ctl(epoll_fd, EPOLL_CTL_DEL, dev->fd, nullptr);
+        close(dev->fd);
     }
+    devices.clear();
 
     close(epoll_fd);
     inotify_rm_watch(inotify_fd, inotify_watch);

@@ -51,7 +51,6 @@ based on when each input happened relative to the start of the frame
 void buildStepQueue(int stepCount) {
 	PlayLayer* playLayer = PlayLayer::get();
 	nextInput = EMPTY_INPUT;
-	stepQueue = {}; // shouldnt be necessary, but just in case
 
 	#ifdef GEODE_IS_WINDOWS
 	if (linuxNative) linuxCheckInputs();
@@ -252,6 +251,11 @@ class $modify(PlayLayer) {
 	void showNewBest(bool p0, int p1, int p2, bool p3, bool p4, bool p5) {
 		if (!safeMode || softToggle) PlayLayer::showNewBest(p0, p1, p2, p3, p4, p5);
 	}
+
+	void resetLevel() { // for restart keys
+		firstFrame = true;
+		PlayLayer::resetLevel();
+	}
 };
 
 bool mouseFix;
@@ -262,6 +266,7 @@ void onFrameStart() {
 	CCNode* par;
 
 	if (!precisionFix || linuxNative) currentFrameTime = getCurrentTimestamp();
+	stepQueue = {}; // shouldnt be necessary, but just in case
 
 	if (softToggle // CBF disabled
 	#ifdef GEODE_IS_WINDOWS
@@ -411,23 +416,33 @@ class $modify(PlayerObject) {
 			return;
 		}
 
+		bool clickThisStep = false;
+		bool releaseThisStep = false;
+		for (Step step : stepQueue) {
+			if (step.endStep) break;
+			step.input.m_isPush ? clickThisStep = true : releaseThisStep = true;
+		}
+
 		PlayerObject* p2 = pl->m_player2;
 		bool isDual = pl->m_gameState.m_isDualMode;
 		bool p1StartedOnGround = this->m_isOnGround;
 		bool p2StartedOnGround = p2->m_isOnGround;
-
-		bool p1NotBuffering = p1StartedOnGround
-			|| this->m_touchingRings->count()
-			|| this->m_isDashing
-			|| (this->m_isDart || this->m_isBird || this->m_isShip || this->m_isSwing);
-
-		bool p2NotBuffering = p2StartedOnGround
-			|| p2->m_touchingRings->count()
-			|| p2->m_isDashing
-			|| (p2->m_isDart || p2->m_isBird || p2->m_isShip || p2->m_isSwing);
-
 		p1Pos = PlayerObject::getPosition(); // save for later to prevent desync with move triggers & some other issues
 		p2Pos = p2->getPosition();
+
+		bool p1NotBuffering = p1StartedOnGround
+			|| this->m_isDashing
+			|| (this->m_isDart || this->m_isBird || this->m_isShip || this->m_isSwing)
+			|| (this->m_isRobot && releaseThisStep)
+			|| (this->m_touchingRings->count() && clickThisStep)
+			|| (isDual && p2->m_touchingRings->count() && clickThisStep);
+
+		bool p2NotBuffering = p2StartedOnGround
+			|| p2->m_isDashing
+			|| (p2->m_isDart || p2->m_isBird || p2->m_isShip || p2->m_isSwing)
+			|| (p2->m_isRobot && releaseThisStep)
+			|| (p2->m_touchingRings->count() && clickThisStep)
+			|| (isDual && this->m_touchingRings->count() && clickThisStep);
 
 		p1Split = p1NotBuffering;
 		p2Split = p2NotBuffering && isDual;
