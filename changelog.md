@@ -1,3 +1,6 @@
+# v1.5.2
+* Hyperbolus sponsorship
+
 # v1.5.1
 * Port to GD 2.2091
 * Fix the mod not working when releasing in robot

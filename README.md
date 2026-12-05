@@ -39,3 +39,6 @@ Android, macOS, & iOS code based off [Click on Steps by zmx](https://github.com/
 Android port by [mat](https://github.com/matcool), macOS & iOS ports by [Jasmine](https://github.com/hiimjasmine00).
 
 (these credits are slightly outdated since the mod just uses the vanilla game's input handling now but oh well)
+
+**Sponsored by [Hyperbolus](https://hyperbolus.net)** \
+Community hub for Geometry Dash. Review & rate levels, share macros, add videos, make playlists and more!

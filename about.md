@@ -4,6 +4,9 @@ Hi I was recently in a car accident and could use some extra money and also this
 If you feel like you've gotten at least $5 of value out of the mod since it released then please consider donating $5. \
 https://ko-fi.com/syzzi
 
+**Sponsored by [Hyperbolus](https://hyperbolus.net)** \
+Community hub for Geometry Dash. Review & rate levels, share macros, add videos, make playlists and more!
+
 # What does it do
 
 This mod allows your inputs to register in between visual frames, which drastically increases input precision on low framerates like 60FPS.
