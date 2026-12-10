@@ -252,7 +252,7 @@ void onFrameStart() {
 	PlayLayer* playLayer = PlayLayer::get();
 	CCNode* par;
 
-	if (!precisionFix || linuxNative) currentFrameTime = getCurrentTimestamp();
+	if (!precisionFix) currentFrameTime = getCurrentTimestamp();
 	stepQueue = {}; // shouldnt be necessary, but just in case
 
 	if (softToggle // CBF disabled
@@ -300,7 +300,7 @@ class $modify(CCScheduler) {
 		#ifndef GEODE_IS_WINDOWS
 		onFrameStart();
 		#else
-		if (precisionFix && !linuxNative) {
+		if (precisionFix) {
 			static LARGE_INTEGER* cur = reinterpret_cast<LARGE_INTEGER*>(geode::base::getCocos() + 0x1b2518);
 			currentFrameTime = (double)cur->QuadPart / (double)freq.QuadPart;
 		}
