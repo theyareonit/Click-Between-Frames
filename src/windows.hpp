@@ -23,6 +23,7 @@ struct __attribute__((packed)) LinuxInputEvent {
 extern LARGE_INTEGER freq;
 
 extern bool linuxNative;
+extern bool precisionFix;
 
 void windowsSetup();
 void linuxCheckInputs();

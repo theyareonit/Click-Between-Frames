@@ -47,6 +47,16 @@ void linuxHeartbeat() {
 void linuxCheckInputs() {
 	if (!pSharedMem) return;
 
+	// we're calculating the offset before everything
+	double localToQpc = 0.0;
+	if (precisionFix) {
+		LARGE_INTEGER qpc;
+		QueryPerformanceCounter(&qpc);
+		const double qpcNow =
+			static_cast<double>(qpc.QuadPart) / static_cast<double>(freq.QuadPart);
+		localToQpc = qpcNow - getCurrentTimestamp();
+	}
+
 	static std::unordered_map<int, enumKeyCodes> linuxToCCKey = {
 		{ BTN_A, CONTROLLER_A },
 		{ BTN_B, CONTROLLER_B },
@@ -202,6 +212,9 @@ void linuxCheckInputs() {
 
 		input.m_isPush = value;
 		input.m_timestamp = (double)ev.time.QuadPart / (double)freq.QuadPart;
+		if (precisionFix) {
+			input.m_timestamp += localToQpc;
+		}
 		input.m_isPlayer2 = !player1;
 
 		inputVector.emplace_back(input);
