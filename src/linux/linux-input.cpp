@@ -44,6 +44,7 @@ struct __attribute__((packed)) SharedMemory {
     volatile uint32_t tail;
     volatile uint32_t error_flag;
     volatile uint32_t heartbeat;
+    volatile uint32_t exit_flag;
     LinuxInputEvent events[RING_BUFFER_SIZE];
 };
 
@@ -301,7 +302,7 @@ int main(int argc, char* argv[]) {
 
     while (!should_quit.load()) {
 
-        // Watchdog: exit if GD stops updating the heartbeat.
+        // Watchdog: exit if library receives exit signal.
         // Don't start counting until GD has incremented the heartbeat at least once,
         // since GD may take a long time to finish loading.
         uint32_t current_heartbeat = shm->heartbeat;
@@ -309,14 +310,11 @@ int main(int argc, char* argv[]) {
             last_heartbeat = current_heartbeat;
             clock_gettime(CLOCK_MONOTONIC, &last_heartbeat_time);
             heartbeat_started = true;
-        } else if (heartbeat_started) {
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            long elapsed_secs = now.tv_sec - last_heartbeat_time.tv_sec;
-            if (elapsed_secs >= WATCHDOG_TIMEOUT_SECS) {
-                std::cerr << "[CBF] GD heartbeat timeout, exiting" << std::endl;
-                break;
-            }
+        }
+
+        if (shm->exit_flag) {
+            std::cerr << "[CBF] Received exit signal from GD, exiting" << std::endl;
+            break;
         }
 
         int inotify_len = read(inotify_fd, inotify_buffer, INOTIFY_BUF_LEN);
