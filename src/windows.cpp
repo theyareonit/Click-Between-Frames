@@ -13,6 +13,7 @@ struct __attribute__((packed)) SharedMemory {
 	volatile uint32_t tail;
 	volatile uint32_t error_flag;
 	volatile uint32_t heartbeat;
+	volatile uint32_t exit_flag;
 	LinuxInputEvent events[RING_BUFFER_SIZE];
 };
 
@@ -41,7 +42,7 @@ class $modify(CreatorLayer) {
 };
 
 void linuxHeartbeat() {
-	if (pSharedMem) pSharedMem->heartbeat++;
+	if (pSharedMem) pSharedMem->heartbeat += 1;
 }
 
 void linuxCheckInputs() {
@@ -312,4 +313,13 @@ void windowsSetup() {
 			CloseHandle(pi.hThread);
 		}
 	}
+}
+
+$on_game(Exiting) {
+	if (pSharedMem) {
+		pSharedMem->exit_flag = 1;
+		UnmapViewOfFile(pSharedMem);
+	}
+	if (hShmMapping) CloseHandle(hShmMapping);
+	if (hShmFile) CloseHandle(hShmFile);
 }
